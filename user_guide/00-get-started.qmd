@@ -12,10 +12,7 @@ On this page I'll draw the tree of a single function with `call_stack()`, then c
 
 `callgrove` isn't on PyPI. Add the development version from GitHub to a uv project:
 
-```{bash}
-#| eval: false
-#| code-fold: false
-#| echo: true
+```bash
 uv add git+https://github.com/mjfrigaard/callgrove
 ```
 
