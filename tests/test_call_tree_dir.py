@@ -40,12 +40,21 @@ def test_lambda_and_bad_files(tmp_path):
     assert call_tree_dir(tmp_path, root="f") == CallTree("f", [CallTree("g")])
 
 
-def test_duplicate_definitions_warn(tmp_path):
-    (tmp_path / "a.py").write_text("def f():\n    pass\n")
-    (tmp_path / "b.py").write_text("def f():\n    g()\ndef g():\n    pass\n")
-    with pytest.warns(UserWarning, match="'f' is defined in both"):
-        tree = call_tree_dir(tmp_path, root="f")
-    assert tree == CallTree("f", [CallTree("g")])
+def test_same_name_in_two_modules(tmp_path):
+    pkg = tmp_path / "pkg"
+    (pkg / "app").mkdir(parents=True)
+    (pkg / "__init__.py").write_text(
+        "def run():\n    from .app import run as _run\n    _run()\n"
+    )
+    (pkg / "app" / "__init__.py").write_text("def run():\n    helper()\n")
+    (pkg / "app" / "core.py").write_text("def helper():\n    pass\n")
+    (pkg / "app" / "x.py").write_text("from . import run\ndef go():\n    run()\n")
+    inner = CallTree("pkg.app.run", [CallTree("helper")])
+    assert call_tree_dir(pkg, root="pkg.run") == CallTree("pkg.run", [inner])
+    assert call_tree_dir(pkg, root="app.run") == inner
+    assert call_tree_dir(pkg, root="go") == CallTree("go", [inner])
+    with pytest.raises(ValueError, match="pkg.app.run, pkg.run"):
+        call_tree_dir(pkg, root="run")
 
 
 def test_errors(tmp_path):

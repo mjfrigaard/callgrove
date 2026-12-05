@@ -99,7 +99,7 @@ Undecorated helpers work differently. `counter_server._clicks` sits under `count
 call_tree_dir(app_dir, root="app_server", exclude="log_msg")
 ```
 
-When two files define a function with the same name, `call_tree_dir()` warns and keeps the one parsed last.
+When two modules define a function with the same name, each one is its own node, labeled with its module (`pkg.app.run`). To start the tree at one of them, pass that name as `root`, or enough of its end to pick it out (`app.run`).
 
 ## Following imports and aliases
 

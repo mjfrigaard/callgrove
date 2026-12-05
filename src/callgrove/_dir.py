@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import warnings
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -53,10 +52,13 @@ def call_tree_dir(
     ``model.fit()`` to ``Model.fit``. A class call links to
     ``Class.__init__`` when the class defines one, ``Class().fit()`` links
     to ``Class.fit``, and ``self.m()`` or ``cls.m()`` inside a method links
-    to ``m`` on the same class (base classes are not searched). Nodes are
-    labeled with the name of the definition, not the alias used at the call
-    site. Folders named ``great-docs`` or ``_freeze`` (docs build output)
-    and hidden folders are skipped.
+    to ``m`` on the same class (base classes are not searched). Imports
+    inside a function body are read too. Nodes are labeled with the name of
+    the definition, not the alias used at the call site. A function or class
+    name defined in more than one module is labeled with its module
+    (``pkg.app.run``), so each definition is its own node. Folders named
+    ``great-docs`` or ``_freeze`` (docs build output) and hidden folders are
+    skipped.
 
     Because nothing is imported, it works on a package's ``src/`` folder or a
     Shiny for Python app before it is installed.
@@ -74,7 +76,9 @@ def call_tree_dir(
         Folder to scan. Default ``"src"``.
     root
         Name of the function to root the tree at: a top level function found
-        under ``path``, or a method written as ``"Class.method"``.
+        under ``path``, or a method written as ``"Class.method"``. When the
+        name is defined in more than one module, add the module
+        (``"pkg.app.run"``) or enough of its end (``"app.run"``) to pick one.
     modules_only
         When True, keep only ``root`` and functions decorated with Shiny's
         ``@module.ui`` or ``@module.server``. Every other function is spliced
@@ -95,12 +99,6 @@ def call_tree_dir(
     -------
     CallTree
         The root node. Print it to draw the tree.
-
-    Warns
-    -----
-    UserWarning
-        When two files define a top level function with the same name. The
-        file parsed last (in sorted path order) wins.
 
     Examples
     --------
@@ -147,10 +145,7 @@ def call_tree_dir(
 
     scan = _parse_dir(path)
     defs = scan.defs
-    if root not in defs:
-        raise ValueError(
-            f"Could not find a top level function named {root!r} in {str(path)!r}"
-        )
+    root = _find_root(scan, root, path)
 
     labels = check_labels(labels)
     graph: dict[str, list[str]] = {}
@@ -168,6 +163,29 @@ def call_tree_dir(
         tree.calls = prune_children(tree.calls, modules)
     tree.calls = splice_out(tree.calls, exclude)
     return tree
+
+
+def _find_root(scan: _Scan, root: str, path: Path) -> str:
+    """Graph name of ``root``: an exact graph name, else a match on the end of
+    the module qualified name."""
+    if root in scan.defs:
+        return root
+    hits = sorted(
+        (full, key)
+        for key, full in scan.full.items()
+        if full == root or full.endswith("." + root)
+    )
+    if len(hits) > 1:
+        names = ", ".join(full for full, _ in hits)
+        raise ValueError(
+            f"{root!r} matches more than one function in {str(path)!r}: {names}. "
+            "Pass one of these as `root`."
+        )
+    if not hits:
+        raise ValueError(
+            f"Could not find a top level function named {root!r} in {str(path)!r}"
+        )
+    return hits[0][1]
 
 
 def _resolve_refs(scan: _Scan, mod: Mod, node: ast.AST) -> list[str]:
@@ -199,13 +217,17 @@ def _add_def(
     """
     own = nested_helpers(node, key)
     scope = {**inherited, **own}
+    local = _imports(
+        [n for n in ast.walk(node) if isinstance(n, (ast.Import, ast.ImportFrom))],
+        scan.package[mod],
+    )
     children: list[str] = []
     for ref in referenced_names(node):
         if ref in scope:
             child: str | None = scope[ref][0]
             text = scope[ref][0]
         else:
-            child = _resolve(scan, mod, ref, cls)
+            child = _resolve(scan, mod, ref, cls, local)
             text = ref
         if child is None or child == key or child in children:
             continue
@@ -223,6 +245,8 @@ Mod = tuple[str, ...]
 # What a name points at while resolving: ("func", key), ("class", name),
 # ("instance", class name), or ("module", dotted name)
 Target = tuple[str, str]
+# import bindings: bound name -> module, or (module, attr)
+Imports = dict[str, str | tuple[str, str]]
 
 
 class _Scan:
@@ -240,8 +264,24 @@ class _Scan:
         self.funcs: dict[Mod, set[str]] = {}
         self.classes: dict[Mod, set[str]] = {}
         self.imports: dict[Mod, dict[str, str | tuple[str, str]]] = {}
-        # method names per class
+        # method names per class graph name
         self.methods: dict[str, set[str]] = {}
+        # modules defining each top level function or class name
+        self.owners: dict[str, set[Mod]] = {}
+        # module qualified name of each graph name, and each module's package
+        self.full: dict[str, str] = {}
+        self.package: dict[Mod, Mod] = {}
+
+
+def _key(scan: _Scan, mod: Mod, name: str) -> str:
+    """Graph name of ``name`` (``f`` or ``Class.method``) defined in ``mod``.
+
+    The bare name, unless its function or class name is defined in more than
+    one module; then the module is added in front (``pkg.app.f``).
+    """
+    if len(scan.owners.get(name.split(".")[0], ())) > 1:
+        return ".".join((*mod, name))
+    return name
 
 
 def _module_parts(path: Path, rel: tuple[str, ...]) -> Mod:
@@ -272,7 +312,13 @@ def _find_module(scan: _Scan, module: str) -> Mod | None:
     return min(hits, key=lambda m: abs(len(m) - len(target))) if hits else None
 
 
-def _resolve(scan: _Scan, mod: Mod, dotted: str, cls: str | None = None) -> str | None:
+def _resolve(
+    scan: _Scan,
+    mod: Mod,
+    dotted: str,
+    cls: str | None = None,
+    local: Imports | None = None,
+) -> str | None:
     """Graph name a dotted reference in module ``mod`` points at, if it is scanned.
 
     Follows the file's imports (``import a.b as m``, ``from . import m``,
@@ -280,9 +326,10 @@ def _resolve(scan: _Scan, mod: Mod, dotted: str, cls: str | None = None) -> str 
     (``x = Class()``, then ``x.method``). Inside a method of ``cls``,
     ``self.m`` and ``cls.m`` point at ``cls.m``. ``Class().m`` points at
     ``Class.m``, and a class itself at ``Class.__init__`` when it defines one.
+    ``local`` holds imports made inside the calling function.
     """
     head, sep, tail = dotted.partition("().")
-    target = _target(scan, mod, head, cls)
+    target = _target(scan, mod, head, cls, local or {})
     if sep:
         if target is None or target[0] != "class":
             return None
@@ -299,11 +346,15 @@ def _resolve(scan: _Scan, mod: Mod, dotted: str, cls: str | None = None) -> str 
     return key if kind == "func" else None
 
 
-def _target(scan: _Scan, mod: Mod, dotted: str, cls: str | None) -> Target | None:
+def _target(
+    scan: _Scan, mod: Mod, dotted: str, cls: str | None, local: Imports
+) -> Target | None:
     """What a dotted name (no call in it) points at in module ``mod``."""
     base, *rest = dotted.split(".")
     if base in ("self", "cls"):
         target: Target | None = ("instance", cls) if cls is not None else None
+    elif base in local:
+        target = _imported(scan, local[base], set())
     else:
         target = _lookup(scan, mod, base, set())
     for attr in rest:
@@ -321,18 +372,12 @@ def _lookup(
         return None
     seen.add((mod, name))
     if name in scan.funcs.get(mod, ()):
-        return ("func", name)
+        return ("func", _key(scan, mod, name))
     if name in scan.classes.get(mod, ()):
-        return ("class", name)
+        return ("class", _key(scan, mod, name))
     imp = scan.imports.get(mod, {}).get(name)
-    if isinstance(imp, str):
-        return ("module", imp)
-    if isinstance(imp, tuple):
-        source, attr = imp
-        if _find_module(scan, f"{source}.{attr}") is not None:
-            return ("module", f"{source}.{attr}")
-        src = _find_module(scan, source)
-        return _lookup(scan, src, attr, seen) if src is not None else None
+    if imp is not None:
+        return _imported(scan, imp, seen)
     value = scan.assigns.get(mod, {}).get(name)
     if isinstance(value, ast.Call):
         func = dotted_name(value.func)
@@ -345,6 +390,19 @@ def _lookup(
     if mod + (name,) in scan.assigns:
         return ("module", ".".join(mod + (name,)))
     return None
+
+
+def _imported(
+    scan: _Scan, imp: str | tuple[str, str], seen: set[tuple[Mod, str]]
+) -> Target | None:
+    """What an import binding points at."""
+    if isinstance(imp, str):
+        return ("module", imp)
+    source, attr = imp
+    if _find_module(scan, f"{source}.{attr}") is not None:
+        return ("module", f"{source}.{attr}")
+    src = _find_module(scan, source)
+    return _lookup(scan, src, attr, seen) if src is not None else None
 
 
 def _attr(scan: _Scan, target: Target, attr: str) -> Target | None:
@@ -378,7 +436,7 @@ def _follow_target(
         graph.setdefault(text, _resolve_refs(scan, mod, value))
         return text
     if attr in scan.funcs.get(mod, ()):
-        return attr
+        return _key(scan, mod, attr)
     return None
 
 
@@ -388,7 +446,7 @@ def _parse_dir(path: Path) -> _Scan:
     Files that cannot be read or parsed are skipped.
     """
     scan = _Scan()
-    where: dict[str, Path] = {}
+    found: list[tuple[Mod, str, FuncNode, str | None]] = []
     for file in sorted(path.rglob("*.py")):
         rel = file.relative_to(path).parts
         if any(p.startswith(".") or p in _SKIP_DIRS for p in rel[:-1]):
@@ -399,43 +457,42 @@ def _parse_dir(path: Path) -> _Scan:
             continue
         mod = _module_parts(path, rel)
         package = mod if file.name == "__init__.py" else mod[:-1]
+        scan.package[mod] = package
         scan.assigns[mod] = _top_level_assigns(module)
-        scan.imports[mod] = _top_level_imports(module, package)
+        scan.imports[mod] = _imports(module.body, package)
         scan.funcs[mod] = set()
-        scan.classes[mod] = set()
+        scan.classes[mod] = {
+            stmt.name for stmt in module.body if isinstance(stmt, ast.ClassDef)
+        }
         for name, node, cls in _top_level_defs(module):
             if cls is None:
                 scan.funcs[mod].add(name)
-            else:
-                scan.classes[mod].add(cls)
-                scan.methods.setdefault(cls, set()).add(name.split(".", 1)[1])
-            if name in scan.defs and where[name] != file:
-                warnings.warn(
-                    f"{name!r} is defined in both {where[name]} and {file}; "
-                    f"using {file}",
-                    stacklevel=3,
-                )
-            scan.defs[name] = node
-            where[name] = file
-            scan.def_module[name] = mod
-            scan.def_class[name] = cls
-        for stmt in module.body:
-            if isinstance(stmt, ast.ClassDef):
-                scan.classes[mod].add(stmt.name)
-                scan.methods.setdefault(stmt.name, set())
+            found.append((mod, name, node, cls))
+        for top in scan.funcs[mod] | scan.classes[mod]:
+            scan.owners.setdefault(top, set()).add(mod)
+    for mod, classes in scan.classes.items():
+        for cls in classes:
+            scan.methods.setdefault(_key(scan, mod, cls), set())
+    for mod, name, node, cls in found:
+        key = _key(scan, mod, name)
+        cls_key = None if cls is None else _key(scan, mod, cls)
+        if cls_key is not None:
+            scan.methods[cls_key].add(name.split(".", 1)[1])
+        scan.defs[key] = node
+        scan.def_module[key] = mod
+        scan.def_class[key] = cls_key
+        scan.full[key] = ".".join((*mod, name))
     return scan
 
 
-def _top_level_imports(
-    module: ast.Module, package: Mod
-) -> dict[str, str | tuple[str, str]]:
-    """Names bound by top level imports, mapped to absolute dotted names.
+def _imports(stmts: Iterable[ast.stmt], package: Mod) -> Imports:
+    """Names bound by import statements, mapped to absolute dotted names.
 
     ``import a.b as m`` gives ``{"m": "a.b"}``; ``import a.b`` gives
     ``{"a": "a"}``; ``from .m import f as g`` gives ``{"g": ("pkg.m", "f")}``.
     """
-    out: dict[str, str | tuple[str, str]] = {}
-    for stmt in module.body:
+    out: Imports = {}
+    for stmt in stmts:
         if isinstance(stmt, ast.Import):
             for alias in stmt.names:
                 if alias.asname:
