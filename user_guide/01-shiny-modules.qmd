@@ -164,6 +164,8 @@ call_tree_dir(app_dir, root="run_app", exclude="log_msg")
 
 Sometimes the string names a function instead, such as an app factory in `"counter.app:create_app"`. The tree then links straight to that function. A string that points outside the scanned folder is ignored.
 
+A launch function can also pass the app object itself, as in `shiny.run_app(app)`. The module level `app = App(...)` assignment is then the same kind of node, and it can be the root too: `call_tree_dir(app_dir, root="app")`. A UI built at the top level (`app_ui = ui.page_fluid(...)`) and named in `App(...)` gets its own node. Other module level values, such as data loaded when the module is imported, are left out.
+
 ## Modules only
 
 `modules_only=True` keeps the root and the functions decorated with `@module.ui` or `@module.server`. Every other function is spliced out, nested reactive functions included, and its children move up:

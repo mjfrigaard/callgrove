@@ -61,7 +61,7 @@ A decorated function defined inside another one gets its own node, labeled `oute
 * Renamed functions: `g()` after `from .m import f as g`.
 * Methods on module level instances: `model.fit()` after `model = Model()`.
 
-It also follows launch strings. When `run_app()` calls `shiny.run_app("myapp.app:app")`, the tree continues through the `app = ...` assignment in `myapp/app.py`.
+It also follows launch strings. When `run_app()` calls `shiny.run_app("myapp.app:app")`, the tree continues through the `app = ...` assignment in `myapp/app.py`. The same happens when it passes the object itself, as in `shiny.run_app(app)`.
 
 Shiny is not a dependency of `callgrove`. You need it only to build the `App` you pass to `call_tree_app()`.
 

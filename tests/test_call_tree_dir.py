@@ -57,6 +57,37 @@ def test_same_name_in_two_modules(tmp_path):
         call_tree_dir(pkg, root="run")
 
 
+def test_module_level_app_object(tmp_path):
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "app.py").write_text(
+        "from shiny import App\n"
+        "def app_ui():\n    pass\n"
+        "def server(input, output, session):\n    helper(DATA)\n"
+        "def helper(x):\n    pass\n"
+        "def load():\n    pass\n"
+        "DATA = load()\n"
+        "page = ui.page_fluid(app_ui())\n"
+        "app = App(page, server)\n"
+        "log = get_logger()\n"
+    )
+    (pkg / "__main__.py").write_text(
+        "import shiny\nfrom pkg.app import app, log\n"
+        "def main():\n    log.info('go')\n    shiny.run_app(app)\n    keep(log)\n"
+    )
+    app = CallTree(
+        "pkg.app:app",
+        [
+            CallTree("pkg.app:page", [CallTree("app_ui")]),
+            CallTree("server", [CallTree("helper")]),
+        ],
+    )
+    assert call_tree_dir(pkg, root="main") == CallTree("main", [app])
+    assert call_tree_dir(pkg, root="app") == app
+    assert call_tree_dir(pkg, root="pkg.app:app") == app
+
+
 def test_errors(tmp_path):
     with pytest.raises(NotADirectoryError):
         call_tree_dir(tmp_path / "nope", root="f")

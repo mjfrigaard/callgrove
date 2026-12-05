@@ -70,13 +70,21 @@ def call_tree_dir(
     node whose children are the functions that assignment calls or names.
     When ``attr`` is a function (an app factory), it links straight to it.
 
+    A module level ``app = App(app_ui, server)`` is a node named
+    ``"module:app"`` wherever the name ``app`` is used, as in
+    ``shiny.run_app(app)``, and it can be the ``root``. A module level UI
+    value that the ``App(...)`` call names (``app_ui = ui.page_fluid(...)``)
+    is a node too. Other module level values, such as data loaded at import
+    time, are not.
+
     Parameters
     ----------
     path
         Folder to scan. Default ``"src"``.
     root
         Name of the function to root the tree at: a top level function found
-        under ``path``, or a method written as ``"Class.method"``. When the
+        under ``path``, a method written as ``"Class.method"``, or a module
+        level ``App(...)`` assignment (``"app"``). When the
         name is defined in more than one module, add the module
         (``"pkg.app.run"``) or enough of its end (``"app.run"``) to pick one.
     modules_only
@@ -145,6 +153,7 @@ def call_tree_dir(
 
     scan = _parse_dir(path)
     defs = scan.defs
+    _collect_values(scan)
     root = _find_root(scan, root, path)
 
     labels = check_labels(labels)
@@ -157,6 +166,8 @@ def call_tree_dir(
             child = _follow_target(scan, text, module, attr, graph)
             if child is not None and child != name and child not in graph[name]:
                 graph[name].append(child)
+    for key, (mod, value) in scan.values.items():
+        graph.setdefault(key, _resolve_refs(scan, mod, value))
     tree = build_tree(root, graph, max_depth, texts if labels == "call" else None)
     if modules_only:
         modules = {name for name, node in defs.items() if is_module_def(node)}
@@ -168,17 +179,16 @@ def call_tree_dir(
 def _find_root(scan: _Scan, root: str, path: Path) -> str:
     """Graph name of ``root``: an exact graph name, else a match on the end of
     the module qualified name."""
-    if root in scan.defs:
+    if root in scan.defs or root in scan.values:
         return root
+    names = [*scan.full.items(), *((k, k.replace(":", ".")) for k in scan.values)]
     hits = sorted(
-        (full, key)
-        for key, full in scan.full.items()
-        if full == root or full.endswith("." + root)
+        (full, key) for key, full in names if full == root or full.endswith("." + root)
     )
     if len(hits) > 1:
-        names = ", ".join(full for full, _ in hits)
+        listed = ", ".join(full for full, _ in hits)
         raise ValueError(
-            f"{root!r} matches more than one function in {str(path)!r}: {names}. "
+            f"{root!r} matches more than one function in {str(path)!r}: {listed}. "
             "Pass one of these as `root`."
         )
     if not hits:
@@ -243,7 +253,7 @@ def _add_def(
 
 Mod = tuple[str, ...]
 # What a name points at while resolving: ("func", key), ("class", name),
-# ("instance", class name), or ("module", dotted name)
+# ("instance", class name), ("value", "pkg.mod:name"), or ("module", dotted name)
 Target = tuple[str, str]
 # import bindings: bound name -> module, or (module, attr)
 Imports = dict[str, str | tuple[str, str]]
@@ -271,6 +281,38 @@ class _Scan:
         # module qualified name of each graph name, and each module's package
         self.full: dict[str, str] = {}
         self.package: dict[Mod, Mod] = {}
+        # module level names bound to a call that reaches scanned functions
+        # (``app = App(app_ui, server)``), by graph name ``pkg.mod:name``
+        self.values: dict[str, tuple[Mod, ast.expr]] = {}
+
+
+def _collect_values(scan: _Scan) -> None:
+    """Find module level assignments that become nodes.
+
+    An ``App(...)`` call that names a scanned function counts, and so does a
+    module level value that call names (``app_ui = ui.page_fluid(...)``)
+    when that value names a scanned function too. Other values, such as data
+    loaded at import time, stay out of the tree.
+    """
+    found: dict[str, tuple[Mod, ast.expr]] = {}
+    apps: set[str] = set()
+    for mod, assigns in scan.assigns.items():
+        for name, value in assigns.items():
+            if not isinstance(value, ast.Call):
+                continue
+            if _lookup(scan, mod, name, set()) is not None:
+                continue
+            if _resolve_refs(scan, mod, value):
+                key = f"{'.'.join(mod)}:{name}"
+                found[key] = (mod, value)
+                if (dotted_name(value.func) or "").split(".")[-1] == "App":
+                    apps.add(key)
+    scan.values = found
+    keep = set(apps)
+    for key in apps:
+        mod, value = found[key]
+        keep.update(ref for ref in _resolve_refs(scan, mod, value) if ref in found)
+    scan.values = {key: found[key] for key in found if key in keep}
 
 
 def _key(scan: _Scan, mod: Mod, name: str) -> str:
@@ -343,7 +385,7 @@ def _resolve(
     kind, key = target
     if kind == "class" and "__init__" in scan.methods.get(key, ()):
         return f"{key}.__init__"
-    return key if kind == "func" else None
+    return key if kind in ("func", "value") else None
 
 
 def _target(
@@ -387,6 +429,9 @@ def _lookup(
                 made = _attr(scan, made, attr) if made is not None else None
             if made is not None and made[0] == "class":
                 return ("instance", made[1])
+    value_key = f"{'.'.join(mod)}:{name}"
+    if value_key in scan.values:
+        return ("value", value_key)
     if mod + (name,) in scan.assigns:
         return ("module", ".".join(mod + (name,)))
     return None
