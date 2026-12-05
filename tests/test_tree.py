@@ -34,3 +34,28 @@ def test_check_args():
         check_args(None, -1)
     with pytest.raises(TypeError):
         check_args(None, True)
+
+
+def test_keep_and_prune(tmp_path):
+    from callgrove import call_stack, call_tree_dir
+
+    (tmp_path / "a.py").write_text(
+        "def root():\n    a()\n    b()\n"
+        "def a():\n    a1()\n    a2()\n"
+        "def a1():\n    pass\n"
+        "def a2():\n    pass\n"
+        "def b():\n    b1()\n"
+        "def b1():\n    pass\n"
+    )
+    a = CallTree("a", [CallTree("a1"), CallTree("a2")])
+    b = CallTree("b", [CallTree("b1")])
+    assert call_tree_dir(tmp_path, root="root", prune="a") == CallTree("root", [b])
+    assert call_tree_dir(tmp_path, root="root", keep="1$") == CallTree(
+        "root", [CallTree("a", [CallTree("a1")]), b]
+    )
+    assert call_tree_dir(tmp_path, root="root", keep="^a$") == CallTree("root", [a])
+    assert call_tree_dir(tmp_path, root="root", keep="zzz") == CallTree("root")
+    tree = call_stack("sample_mod.main", package_only=True, keep="dumps", prune="log")
+    assert tree == CallTree("main", [CallTree("helper", [CallTree("json.dumps")])])
+    with pytest.raises(TypeError, match="`prune`"):
+        call_tree_dir(tmp_path, root="root", prune=1)

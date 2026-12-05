@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
@@ -117,6 +118,46 @@ def splice_out(calls: list[CallTree], exclude: Iterable[str] | None) -> list[Cal
     return out
 
 
+def drop_subtrees(calls: list[CallTree], prune: Iterable[str]) -> list[CallTree]:
+    """Drop nodes named (or keyed) in ``prune`` together with everything below."""
+    prune = set(prune)
+    if not prune:
+        return calls
+    return [
+        CallTree(c.name, drop_subtrees(c.calls, prune), c.key)
+        for c in calls
+        if not _ids(c) & prune
+    ]
+
+
+def keep_matching(calls: list[CallTree], keep: Iterable[str]) -> list[CallTree]:
+    """Keep nodes whose name (or key) matches a ``keep`` regex, with their
+    subtrees, plus the nodes on the path down to each match."""
+    patterns = [re.compile(k) for k in keep]
+    if not patterns:
+        return calls
+
+    def walk(nodes: list[CallTree]) -> list[CallTree]:
+        out: list[CallTree] = []
+        for c in nodes:
+            if any(p.search(i) for p in patterns for i in _ids(c)):
+                out.append(c)
+            else:
+                below = walk(c.calls)
+                if below:
+                    out.append(CallTree(c.name, below, c.key))
+        return out
+
+    return walk(calls)
+
+
+def reshape(
+    calls: list[CallTree], exclude: list[str], prune: list[str], keep: list[str]
+) -> list[CallTree]:
+    """Apply ``exclude``, then ``prune``, then ``keep`` below the root."""
+    return keep_matching(drop_subtrees(splice_out(calls, exclude), prune), keep)
+
+
 def check_labels(labels: object) -> str:
     if labels not in ("def", "call"):
         raise ValueError('`labels` must be "def" or "call"')
@@ -132,12 +173,17 @@ def check_args(exclude: object, max_depth: object) -> list[str]:
         not isinstance(max_depth, int) or isinstance(max_depth, bool) or max_depth < 0
     ):
         raise TypeError("`max_depth` must be None or a non-negative integer")
-    if exclude is None:
+    return check_names(exclude, "exclude")
+
+
+def check_names(value: object, arg: str) -> list[str]:
+    """A ``None``, string, or iterable of strings argument, as a list."""
+    if value is None:
         return []
-    if isinstance(exclude, str):
-        return [exclude]
-    if isinstance(exclude, Iterable):
-        items = list(exclude)
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Iterable):
+        items = list(value)
         if all(isinstance(x, str) for x in items):
             return items
-    raise TypeError("`exclude` must be None, a string, or an iterable of strings")
+    raise TypeError(f"`{arg}` must be None, a string, or an iterable of strings")

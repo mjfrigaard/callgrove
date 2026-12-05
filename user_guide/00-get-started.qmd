@@ -88,6 +88,18 @@ call_stack("shapes.area")
 call_stack("textwrap.dedent", max_depth=2, exclude=["enumerate", "zip"])
 ```
 
+`prune` removes functions by name too, but takes everything below them with it:
+
+```{python}
+call_stack("textwrap.dedent", prune=["re.sub", "_whitespace_only_re.sub"])
+```
+
+`keep` works the other way. It takes regular expressions and keeps only the nodes whose names match, with everything below them, plus the path from the root down to each one. This answers "how does the root reach this function?":
+
+```{python}
+call_stack("callgrove.call_tree_dir", package_only=True, keep="^_find_module$")
+```
+
 ## Staying inside one package
 
 A function that calls into a large library can produce a very long tree, because `call_stack()` follows those calls too. `package_only=True` expands only the functions from the root's own top level package. Everything else stays a leaf:
@@ -98,4 +110,4 @@ call_stack("callgrove.call_tree_dir", package_only=True, max_depth=2)
 
 ## Recap
 
-`call_stack()` reads source, never runs it, and returns a `CallTree` that prints as an outline. Use `max_depth` or `package_only` to keep the tree short, and `exclude` to hide helpers that appear everywhere. For a Shiny for Python app, see [Shiny module trees](01-shiny-modules.qmd).
+`call_stack()` reads source, never runs it, and returns a `CallTree` that prints as an outline. Use `max_depth` or `package_only` to keep the tree short, `exclude` or `prune` to hide helpers that appear everywhere, and `keep` to show only the paths to the functions you care about. For a Shiny for Python app, see [Shiny module trees](01-shiny-modules.qmd).

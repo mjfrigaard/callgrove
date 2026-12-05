@@ -23,7 +23,7 @@ from ._source import (
     referenced_names,
     unwrap,
 )
-from ._tree import CallTree, check_args, check_labels, splice_out
+from ._tree import CallTree, check_args, check_labels, check_names, reshape
 
 
 def call_stack(
@@ -32,6 +32,8 @@ def call_stack(
     exclude: str | Iterable[str] | None = None,
     package_only: bool = False,
     labels: str = "def",
+    keep: str | Iterable[str] | None = None,
+    prune: str | Iterable[str] | None = None,
 ) -> CallTree:
     """Build the call tree of a function from its source, without running it.
 
@@ -70,6 +72,14 @@ def call_stack(
         text at the call site (``re.sub``). ``"call"`` uses the call site
         text everywhere (``model.fit``). Nested functions are always labeled
         ``outer.inner``.
+    keep
+        Regular expressions. When given, the tree is trimmed to nodes whose
+        name matches one of them, with everything below them, plus the nodes
+        on the path from the root down to each match. Use ``"^name$"`` for an
+        exact name. Applied after ``exclude`` and ``prune``.
+    prune
+        Function names to drop together with everything below them. Unlike
+        ``exclude``, the children do not move up.
 
     Returns
     -------
@@ -91,12 +101,14 @@ def call_stack(
     ...
     """
     exclude = check_args(exclude, max_depth)
+    keep = check_names(keep, "keep")
+    prune = check_names(prune, "prune")
     labels = check_labels(labels)
     name, fun = _resolve_fn(fn)
     home = _top_package(init_of(unwrap(fun)[0]))
     ctx = _Ctx(max_depth, set(), home if package_only else None, home, labels)
     tree = _build_node(name, fun, 1, ctx)
-    tree.calls = splice_out(tree.calls, exclude)
+    tree.calls = reshape(tree.calls, exclude, prune, keep)
     return tree
 
 

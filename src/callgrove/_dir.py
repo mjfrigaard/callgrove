@@ -20,8 +20,9 @@ from ._tree import (
     build_tree,
     check_args,
     check_labels,
+    check_names,
     prune_children,
-    splice_out,
+    reshape,
 )
 
 # generated or vendored folders; great-docs and _freeze are docs build output
@@ -35,6 +36,8 @@ def call_tree_dir(
     exclude: str | Iterable[str] | None = None,
     max_depth: int | None = None,
     labels: str = "def",
+    keep: str | Iterable[str] | None = None,
+    prune: str | Iterable[str] | None = None,
 ) -> CallTree:
     """Build the call tree of the functions defined in a folder of ``.py`` files.
 
@@ -102,6 +105,14 @@ def call_tree_dir(
         (``Model.fit``). ``"call"`` uses the text at the call site
         (``model.fit``) for the edge into each node. Nested functions are
         always labeled ``outer.inner``.
+    keep
+        Regular expressions. When given, the tree is trimmed to nodes whose
+        name matches one of them, with everything below them, plus the nodes
+        on the path from the root down to each match. Use ``"^name$"`` for an
+        exact name. Applied after ``exclude`` and ``prune``.
+    prune
+        Function names to drop together with everything below them. Unlike
+        ``exclude``, the children do not move up.
 
     Returns
     -------
@@ -145,6 +156,8 @@ def call_tree_dir(
     └─counter_server
     """
     exclude = check_args(exclude, max_depth)
+    keep = check_names(keep, "keep")
+    prune = check_names(prune, "prune")
     if not isinstance(root, str) or not root:
         raise TypeError("`root` must be a non-empty string")
     path = Path(path)
@@ -172,7 +185,7 @@ def call_tree_dir(
     if modules_only:
         modules = {name for name, node in defs.items() if is_module_def(node)}
         tree.calls = prune_children(tree.calls, modules)
-    tree.calls = splice_out(tree.calls, exclude)
+    tree.calls = reshape(tree.calls, exclude, prune, keep)
     return tree
 
 

@@ -23,8 +23,9 @@ from ._tree import (
     build_tree,
     check_args,
     check_labels,
+    check_names,
     prune_children,
-    splice_out,
+    reshape,
 )
 
 Scope = dict[str, tuple[str, FuncNode]]
@@ -39,6 +40,8 @@ def call_tree_app(
     exclude: str | Iterable[str] | None = None,
     max_depth: int | None = None,
     labels: str = "def",
+    keep: str | Iterable[str] | None = None,
+    prune: str | Iterable[str] | None = None,
 ) -> CallTree:
     """Build the call tree of a Shiny for Python ``App`` object.
 
@@ -81,6 +84,14 @@ def call_tree_app(
         (``Model.fit``), so one function reached under two names is one
         node. ``"call"`` uses the text at the call site (``model.fit``).
         Nested functions are always labeled ``outer.inner``.
+    keep
+        Regular expressions. When given, the tree is trimmed to nodes whose
+        name matches one of them, with everything below them, plus the nodes
+        on the path from the root down to each match. Use ``"^name$"`` for an
+        exact name. Applied after ``exclude`` and ``prune``.
+    prune
+        Function names to drop together with everything below them. Unlike
+        ``exclude``, the children do not move up.
 
     Returns
     -------
@@ -101,6 +112,8 @@ def call_tree_app(
     ```
     """
     exclude = check_args(exclude, max_depth)
+    keep = check_names(keep, "keep")
+    prune = check_names(prune, "prune")
     labels = check_labels(labels)
     cls = type(app)
     if not (cls.__name__ == "App" and cls.__module__.startswith("shiny")):
@@ -187,7 +200,7 @@ def call_tree_app(
                 top.name = server_fun
     if modules_only:
         tree.calls = prune_children(tree.calls, modules)
-    tree.calls = splice_out(tree.calls, exclude)
+    tree.calls = reshape(tree.calls, exclude, prune, keep)
     return tree
 
 

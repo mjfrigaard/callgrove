@@ -67,13 +67,13 @@ Shiny is not a dependency of `callgrove`. You need it only to build the `App` yo
 
 ## Functions
 
-`call_stack(fn, max_depth=None, exclude=None, package_only=False, labels="def")` resolves `fn` and walks its source, following calls and `singledispatch` implementations.
+`call_stack(fn, max_depth=None, exclude=None, package_only=False, labels="def", keep=None, prune=None)` resolves `fn` and walks its source, following calls and `singledispatch` implementations.
 
-`call_tree_dir(path, root, modules_only=False, exclude=None, max_depth=None, labels="def")` parses a folder of `.py` files and builds the tree among the top level functions and class methods defined there. A name defined in more than one module is labeled with its module (`pkg.app.run`). It follows `"module:attr"` launch strings into the scanned files.
+`call_tree_dir(path, root, modules_only=False, exclude=None, max_depth=None, labels="def", keep=None, prune=None)` parses a folder of `.py` files and builds the tree among the top level functions and class methods defined there. A name defined in more than one module is labeled with its module (`pkg.app.run`). It follows `"module:attr"` launch strings into the scanned files.
 
-`call_tree_app(app, app_fun, ui_fun, server_fun, modules_only=False, exclude=None, max_depth=None, labels="def")` builds the tree of a `shiny.App` from its server function, keeping only functions defined in the app's own package. It warns when the UI was rendered up front and `ui_fun` is not given, since the UI branch is then missing.
+`call_tree_app(app, app_fun, ui_fun, server_fun, modules_only=False, exclude=None, max_depth=None, labels="def", keep=None, prune=None)` builds the tree of a `shiny.App` from its server function, keeping only functions defined in the app's own package. It warns when the UI was rendered up front and `ui_fun` is not given, since the UI branch is then missing.
 
-All three return a `CallTree`, which prints in the style of R's `lobstr::ast()`. Nodes for your own code use definition names (`Model.fit`); `labels="call"` shows the text at each call site instead (`model.fit`). All three also take `exclude`, a list of function names to drop, such as a logging helper that appears under every node. Each dropped function's children move up into its place.
+All three return a `CallTree`, which prints in the style of R's `lobstr::ast()`. Nodes for your own code use definition names (`Model.fit`); `labels="call"` shows the text at each call site instead (`model.fit`). All three also take `exclude`, a list of function names to drop, such as a logging helper that appears under every node. Each dropped function's children move up into its place. `prune` drops functions with everything below them, and `keep` takes regular expressions and keeps only the matching nodes and the paths down to them.
 
 ## Building the documentation
 
