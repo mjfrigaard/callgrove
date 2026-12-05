@@ -123,8 +123,11 @@ def nested_defs(node: FuncNode, prefix: str) -> list[tuple[str, FuncNode]]:
 
     These are Shiny's ``@reactive.effect`` and ``@render.*`` functions inside
     a server, or a ``@functools.wraps`` wrapper inside a decorator. Defs
-    nested inside them are found when they are expanded in turn. A repeated
-    name (Shiny apps often reuse ``_``) gets ``#2``, ``#3``, and so on.
+    nested inside them are found when they are expanded in turn. A def named
+    ``_`` (common in Shiny apps) is labeled by the inputs of its
+    ``@reactive.event()`` decorator, as in ``_[go]`` for
+    ``@reactive.event(input.go)``. A repeated label gets ``#2``, ``#3``, and
+    so on.
     """
     found: list[FuncNode] = []
 
@@ -143,10 +146,26 @@ def nested_defs(node: FuncNode, prefix: str) -> list[tuple[str, FuncNode]]:
     counts: dict[str, int] = {}
     for n in found:
         name = n.name  # type: ignore[union-attr]
+        if name == "_":
+            name += _event_label(n)
         counts[name] = counts.get(name, 0) + 1
         suffix = f"#{counts[name]}" if counts[name] > 1 else ""
         out.append((f"{prefix}.{name}{suffix}", n))
     return out
+
+
+def _event_label(node: FuncNode) -> str:
+    """``[a,b]`` for a def decorated with ``@reactive.event(input.a, input.b)``."""
+    for dec in getattr(node, "decorator_list", []):
+        if not isinstance(dec, ast.Call):
+            continue
+        if (dotted_name(dec.func) or "").split(".")[-1] != "event":
+            continue
+        names = [dotted_name(arg) for arg in dec.args]
+        shown = [n.removeprefix("input.") for n in names if n is not None]
+        if shown:
+            return f"[{','.join(shown)}]"
+    return ""
 
 
 def called_names(

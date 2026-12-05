@@ -203,3 +203,18 @@ def test_call_labels_show_call_site_text():
     assert call_tree_dir(
         APP, root="launch", modules_only=True, labels="call"
     ) == CallTree("launch", [CallTree("counter_ui"), CallTree("counter_server")])
+
+
+def test_underscore_handlers_labeled_by_event(tmp_path):
+    effect = "    @reactive.effect\n"
+    body = "    def _():\n        f()\n"
+    (tmp_path / "app.py").write_text(
+        "def server(input, output, session):\n"
+        f"{effect}    @reactive.event(input.a)\n{body}"
+        f"{effect}    @reactive.event(input.b, input.c, ignore_init=True)\n{body}"
+        f"{effect}{body}"
+        f"{effect}    @reactive.event(input.a)\n{body}"
+        "def f():\n    pass\n"
+    )
+    labels = [c.name for c in call_tree_dir(tmp_path, root="server").calls]
+    assert labels == ["server._[a]", "server._[b,c]", "server._", "server._[a]#2"]

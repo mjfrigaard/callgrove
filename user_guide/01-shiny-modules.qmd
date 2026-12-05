@@ -89,7 +89,7 @@ from callgrove import call_tree_dir
 call_tree_dir(app_dir, root="app_server")
 ```
 
-`counter_server.count` is the `@render.text` function defined inside `counter_server`. Every decorated function nested in another one gets its own node, labeled `outer.inner`. That covers Shiny's `@reactive.effect`, `@reactive.calc`, and `@render.*` functions. A repeated name such as `_` gets `#2`, `#3`, and so on.
+`counter_server.count` is the `@render.text` function defined inside `counter_server`. Every decorated function nested in another one gets its own node, labeled `outer.inner`. That covers Shiny's `@reactive.effect`, `@reactive.calc`, and `@render.*` functions. A function named `_` is labeled by the inputs in its `@reactive.event()` decorator, so `@reactive.event(input.go)` gives `server._[go]`. A repeated label gets `#2`, `#3`, and so on.
 
 Undecorated helpers work differently. `counter_server._clicks` sits under `count`, because that's where it is called, not where it is defined. A helper also shows up where it is passed by name, such as a callback. A helper that nothing calls is left out.
 
