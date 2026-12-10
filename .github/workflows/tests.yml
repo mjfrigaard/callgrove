@@ -1,0 +1,25 @@
+# .github/workflows/tests.yml
+# Runs the tests with coverage on every push and pull request.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2   # setup-uv has no floating major tag after v7; pin the release
+        with:
+          python-version: "3.12"
+
+      - name: Install the package and test tools
+        run: uv sync --locked
+
+      - name: Tests with coverage
+        run: uv run pytest -m "not e2e" --cov --cov-branch --cov-report=term-missing
+

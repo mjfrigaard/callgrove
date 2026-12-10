@@ -18,7 +18,7 @@ Homepage = "https://mjfrigaard.github.io/callgrove/"
 Repository = "https://github.com/mjfrigaard/callgrove"
 
 [dependency-groups]
-dev = ["pytest", "pytest-cov", "ruff", "mypy", "shiny>=1.0"]
+dev = ["pytest", "pytest-cov", "ruff", "mypy", "shiny>=1.0", "radon"]
 docs = ["great-docs; python_version >= '3.11'", "jupyter", "shiny>=1.0"]
 
 [tool.uv]

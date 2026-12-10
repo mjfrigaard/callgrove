@@ -1,0 +1,81 @@
+---
+title: "Call tree"
+guide-section: "Development"
+jupyter: python3
+---
+
+```{python}
+#| label: setup
+#| include: false
+import ast
+from pathlib import Path
+
+from callgrove import call_tree_dir
+
+
+def find_root(start: Path) -> Path:
+    """Walk up from the page to the folder that holds pyproject.toml."""
+    for folder in [start, *start.parents]:
+        if (folder / "pyproject.toml").is_file():
+            return folder
+    raise FileNotFoundError("No pyproject.toml above " + str(start))
+
+
+ROOT = find_root(Path.cwd().resolve())
+SRC = next(p for p in sorted((ROOT / "src").iterdir()) if (p / "__init__.py").is_file())
+
+
+def exported(src: Path) -> list[str]:
+    """The functions in __all__, read from the source without importing it.
+
+    Classes and constants in __all__ are left out; they have no call tree.
+    """
+    functions = {
+        node.name
+        for path in src.rglob("*.py")
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    for node in ast.walk(ast.parse((src / "__init__.py").read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
+        ):
+            names = [e.value for e in node.value.elts if isinstance(e, ast.Constant)]
+            return [n for n in names if n in functions]
+    return []
+
+
+# An app-package starts from create_app(); a package shows one tree for each
+# exported function. Set ROOTS by hand to choose other entry points (the
+# exported() helper is then unused and can be deleted).
+ROOTS: list[str] = ["call_stack", "call_tree_dir", "call_tree_app"]
+if not ROOTS:
+    try:
+        call_tree_dir(SRC, root="create_app")
+        ROOTS = ["create_app"]
+    except (ValueError, LookupError):
+        ROOTS = exported(SRC)
+```
+
+[`callgrove`](https://mjfrigaard.github.io/callgrove/) reads the source files in `src/` and draws which functions call which, without importing or running them. The trees below are built on every docs build, so they always match the code. There is one tree for each of the three builders. `CallTree` is a class, so it has no tree of its own. The trees show how `call_stack()`, `call_tree_dir()`, and `call_tree_app()` share the name helpers in `_source.py` and the reshaping step in `_tree.py`.
+
+```{python}
+#| label: trees
+#| echo: false
+#| output: asis
+for root in ROOTS:
+    try:
+        tree = call_tree_dir(SRC, root=root)
+    except (ValueError, LookupError) as err:
+        print(f"`{root}`: no tree ({err}).\n")
+        continue
+    print(f"### `{root}`\n\n```\n{tree}\n```\n")
+```
+
+Draw a tree yourself:
+
+```python
+from callgrove import call_tree_dir
+
+call_tree_dir("src/callgrove", root="call_tree_dir")
+```
