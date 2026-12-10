@@ -42,8 +42,10 @@ accent_color:
 navbar_color:
   light: "#EEF2F0"   # Wall White
   dark: "#1E1E1B"    # Shade, deepened
-site:
-  css: docs-theme.css
+quarto:
+  format:
+    html:
+      css: docs-theme.css
 
 # Let mermaid figures use the full column width (the centered flex wrapper
 # otherwise shrinks each diagram to 300px), and keep <code> labels readable.
